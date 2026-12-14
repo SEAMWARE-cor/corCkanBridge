@@ -141,7 +141,7 @@ brokerAlive() {
 # dataChannels - one line per DataChannel: endpoint, status, recordsIn, recordsRefused - and why, when it says why
 #
 dataChannels() {
-  curl -s "localhost:$CKAN_PORT/ngsi-ld/v1/dataChannels" | python3 -c 'import sys, json
+  curl -s "localhost:$CKAN_PORT/ngsi-ld/ex/v1/dataChannels" | python3 -c 'import sys, json
 for c in sorted(json.load(sys.stdin), key=lambda c: c["channelTarget"]):
   line = "%s %s recordsIn=%s recordsRefused=%s" % (c["channelTarget"], c["status"], c.get("recordsIn"), c.get("recordsRefused"))
   print(line if c.get("statusReason") is None else "%s - %s" % (line, c["statusReason"]))'
@@ -160,7 +160,7 @@ dataChannelAwait() {
   local secs="${3:-20}" i
 
   for ((i = 0; i < secs * 10; i++)); do
-    curl -s "localhost:$CKAN_PORT/ngsi-ld/v1/dataChannels" | python3 -c 'import sys, json
+    curl -s "localhost:$CKAN_PORT/ngsi-ld/ex/v1/dataChannels" | python3 -c 'import sys, json
 found = [c for c in json.load(sys.stdin) if c["channelTarget"] == sys.argv[1]]
 c = found[0] if found else None
 sys.exit(0 if (c is not None) and ('"$2"') else 1)' "$1" 2>/dev/null && return 0

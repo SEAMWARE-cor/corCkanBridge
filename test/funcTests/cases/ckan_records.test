@@ -88,11 +88,11 @@ echo
 
 echo "06. The DataChannel on GET /dataChannels - its mapping as the file wrote it, and no API key"
 echo "========================================================================================"
-curl -s "localhost:$CKAN_PORT/ngsi-ld/v1/dataChannels" | python3 -c 'import sys, json
+curl -s "localhost:$CKAN_PORT/ngsi-ld/ex/v1/dataChannels" | python3 -c 'import sys, json
 c = json.load(sys.stdin)[0]
 print(json.dumps({k: c[k] for k in ("id", "type", "channelTarget", "channelInfo", "idEncoding", "status")}, indent=2, sort_keys=True))
 print("recordEntities: %s" % [e["type"] for e in c["recordEntities"]])'
-echo "the key on GET /dataChannels: $(curl -s "localhost:$CKAN_PORT/ngsi-ld/v1/dataChannels" | grep -c not-a-real-key)"
+echo "the key on GET /dataChannels: $(curl -s "localhost:$CKAN_PORT/ngsi-ld/ex/v1/dataChannels" | grep -c not-a-real-key)"
 echo "the key in the broker's log: $(grep -c not-a-real-key "$CKAN_TEST_DIR/broker.log")"
 echo
 echo

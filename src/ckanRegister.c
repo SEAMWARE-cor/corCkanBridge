@@ -290,7 +290,7 @@ static bool channelInfoRead(const char* info, CkanEndpoint* configP, char* textB
     }
     else if ((strcmp(key, "apiKey") == 0) || (strcmp(key, "Authorization") == 0))
     {
-      snprintf(why, whySize, "'%s' in channelInfo - an API key goes in server.apiKey (or server.apiKeyEnv): channelInfo is shown on GET /ngsi-ld/v1/dataChannels", key);
+      snprintf(why, whySize, "'%s' in channelInfo - an API key goes in server.apiKey (or server.apiKeyEnv): channelInfo is shown on GET /ngsi-ld/ex/v1/dataChannels", key);
       ok = false;
     }
     else
@@ -314,7 +314,7 @@ static bool channelInfoRead(const char* info, CkanEndpoint* configP, char* textB
 //
 // Once per Channel, after init. Inbound topics only: a resource is read, nothing is written to the
 // portal (yet). A Channel refused here stays, dormant, with the reason - told to the broker
-// (channelStatusIn, ABI 12) before this returns, so GET /ngsi-ld/v1/dataChannels shows it.
+// (channelStatusIn, ABI 12) before this returns, so GET /ngsi-ld/ex/v1/dataChannels shows it.
 //
 static int ckanChannelAddInfo(const char* endpoint, BridgeChannelKind kind, BridgeDirection direction, const char* info)
 {
