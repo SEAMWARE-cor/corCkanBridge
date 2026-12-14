@@ -26,11 +26,11 @@ same entities.
   the row has no time, and its attributes no `observedAt`.
 - **Failures**: a portal that cannot be reached, a timeout or a 5xx is tried three times (again after
   1 s, then 3 s); a 4xx is the answer. A resource that cannot be read leaves its DataChannel **dormant**,
-  with the portal's own reason, on `GET /ngsi-ld/v1/dataChannels` - `the portal answered 404 - Not Found
+  with the portal's own reason, on `GET /ngsi-ld/ex/v1/dataChannels` - `the portal answered 404 - Not Found
   Error: Not found: Resource "..." was not found.` The broker starts and stays up whatever the portal
   does; the portal is not contacted before the broker is up.
 - **The API key** is sent as the `Authorization` header and appears nowhere else: not in a log line,
-  not on `GET /ngsi-ld/v1/dataChannels`.
+  not on `GET /ngsi-ld/ex/v1/dataChannels`.
 
 `poll` (follow the dataset's activity stream, then read the new rows by `_id`, or the whole resource
 when it was replaced) and `push` (a webhook, where the portal has `ckanext-webhooks`) are reserved
@@ -83,7 +83,7 @@ That is Boston's Blue Bike stations (data.boston.gov, licence ODC PDDL): 572 row
 | `timeColumn` | a column | each row's time, ISO 8601 (`2026-10-09T12:00:00Z`, `2026-10-09 12:00:00`, `2026-10-09`); a row without a readable one has no time (no `observedAt`) |
 
 An API key in `channelInfo` is refused (the DataChannel is dormant, and says why): `channelInfo` is
-shown on `GET /ngsi-ld/v1/dataChannels`. Any other key is refused as unknown.
+shown on `GET /ngsi-ld/ex/v1/dataChannels`. Any other key is refused as unknown.
 
 ### `dataChannels` - the broker's DataChannels
 
@@ -132,7 +132,7 @@ a broker built with `coraine-build <dir>`: `make COR_LIBS=<dir>`, and
 
 It needs a broker with DataChannels (coraine, `COR_FEATURE_DATA_CHANNELS`). With corBridge headers of
 ABI 12 and a broker that has `channelStatusIn` (`COR_FEATURE_CHANNEL_STATUS_IN`), a DataChannel that
-cannot be read says why on `GET /ngsi-ld/v1/dataChannels`; without, only the broker's log does.
+cannot be read says why on `GET /ngsi-ld/ex/v1/dataChannels`; without, only the broker's log does.
 
 ## Testing
 
