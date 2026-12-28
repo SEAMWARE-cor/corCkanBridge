@@ -21,9 +21,12 @@ same entities.
 
 - **HTTP(S)** is the broker's own client (corRest, resolved from the running broker): nothing is linked
   into the plugin.
-- **The time** of a row is its `timeColumn` (ISO 8601), if the DataChannel names one. It becomes
+- **The time** of a row is its `timeColumn` (ISO 8601, a date or a date and time), if the DataChannel names one. It becomes
   `observedAt` on every attribute the row writes. Without one - or a row whose value is not a date-time -
-  the row has no time, and its attributes no `observedAt`.
+  the row has no time, and its attributes no `observedAt`. The same goes for a time before 1970: the
+  broker's bridge contract has no way to say one.
+- **A page** may hold fewer rows than asked for: a portal has a maximum of its own
+  (`ckan.datastore.search.rows_max`). The bridge reads on until it has the `total` the portal states.
 - **Failures**: a portal that cannot be reached, a timeout or a 5xx is tried three times (again after
   1 s, then 3 s); a 4xx is the answer. A resource that cannot be read leaves its DataChannel **dormant**,
   with the portal's own reason, on `GET /ngsi-ld/ex/v1/dataChannels` - `the portal answered 404 - Not Found
@@ -69,7 +72,7 @@ That is Boston's Blue Bike stations (data.boston.gov, licence ODC PDDL): 572 row
 
 | member | | |
 |---|---|---|
-| `url` | mandatory | the portal, `https://...` or `http://...` |
+| `url` | mandatory | the portal, `https://...` or `http://...`, up to 1024 characters |
 | `apiKey` | optional | a CKAN API token, sent as `Authorization` - for a private resource |
 | `apiKeyEnv` | optional | the name of an environment variable holding the token, instead of `apiKey` |
 | `timeoutMs` | optional | one HTTP request, 100-600000, default 30000 |
@@ -79,7 +82,7 @@ That is Boston's Blue Bike stations (data.boston.gov, licence ODC PDDL): 572 row
 | key | | |
 |---|---|---|
 | `mode` | `once` | the default and the one built; `poll` and `push` are refused, "not built yet" |
-| `pageSize` | `1`-`32000` | rows per `datastore_search` call, default 100 |
+| `pageSize` | `1`-`32000` | rows per `datastore_search` call, default 100; a portal may lower it |
 | `timeColumn` | a column | each row's time, ISO 8601 (`2026-10-09T12:00:00Z`, `2026-10-09 12:00:00`, `2026-10-09`); a row without a readable one has no time (no `observedAt`) |
 
 An API key in `channelInfo` is refused (the DataChannel is dormant, and says why): `channelInfo` is
@@ -136,9 +139,18 @@ cannot be read says why on `GET /ngsi-ld/ex/v1/dataChannels`; without, only the 
 
 ## Testing
 
-    make test
+    make unit            # the unit tests: no broker, no portal - test/unitTests/, one file per source file
+    make unit-san        # ... under the address and undefined-behaviour sanitizers
+    make unit-valgrind   # ... under valgrind
+    make test            # the functional tests: a broker with this plugin, and a portal
+    make coverage        # both, and the lines of each source file that they ran
 
-No internet: `test/funcTests/tools/ckanMock.py` is the portal, answering from
+The unit tests register and drive the plugin as the broker does, with corBridge's `bridgeTestBroker` on the
+broker's side and a portal of their own in the place of corRest's client (`test/unitTests/ckanTest.c`): every
+answer a portal can give, a resource taken away while it is read, no memory. What does not happen by itself
+is a mock (`test/unitTests/mocks.h`). Together with the functional tests they reach every line.
+
+`make test` - no internet: `test/funcTests/tools/ckanMock.py` is the portal, answering from
 `test/funcTests/fixtures/` - three pages of data.boston.gov's Blue Bike stations (resource
 `44c931aa-4577-4caa-a8f2-ed1e38263e70`, rows 1-50, recorded 2026-10-09, licence
 [ODC PDDL](https://opendatacommons.org/licenses/pddl/)), its answer for a resource it does not have,
@@ -154,7 +166,7 @@ port 19026 with ramDB - no database server - and the mock on 19027, loads `./cka
 |---|---|
 | `ckan_records` | 50 rows in three pages of 20 -> 50 BikeStations (Properties, location, Relationship) and 2 Districts; the API key sent, and shown nowhere |
 | `ckan_record_edges` | empty, null and unreadable columns: what each row still makes; a row that makes nothing is not taken |
-| `ckan_channel_status` | a resource the portal does not have, a 503 then the rows, refused `channelInfo`: dormant with the reason, the broker up |
+| `ckan_channel_status` | a resource the portal does not have, a 503 then the rows, a portal with a page size of its own, refused `channelInfo`: dormant with the reason, the broker up |
 | `ckan_record_time` | the `timeColumn` as `observedAt` (ISO 8601, a space for the T, a date); a value that is not a date-time, or null: no `observedAt`, one warning |
 | `ckan_portal_unreachable` | nothing listening: the broker starts, the Channel goes dormant after three tries |
 
