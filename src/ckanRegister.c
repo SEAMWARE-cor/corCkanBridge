@@ -73,9 +73,6 @@ static const BridgeBroker* brokerP = NULL;
 //
 static bool ckanReceive(const char* endpoint, const char* json, int64_t timeNs)
 {
-  if (brokerP == NULL)
-    return false;
-
   int r = brokerP->sampleIn("ckan", endpoint, json, timeNs);
 
   if ((r != BRIDGE_OK) && (r != BRIDGE_BAD_INPUT))
@@ -167,7 +164,9 @@ static int ckanInit(const char* configFile, const BridgeBroker* _brokerP)
   corAllocBufferInit(&ka, buf, sizeof(buf), 16 * 1024, NULL, "ckan config");
   corJsonCreate(&cj, &ka);
 
-  if (text != NULL)
+  if (text == NULL)
+    COR_E("ckan: the configuration (%s) cannot be read", (configFile != NULL) ? configFile : "no --bridgeConfig");
+  else
   {
     CorNode* rootP   = corJsonParse(&cj, text);       // valid JSON: the broker has parsed the same file
     CorNode* bridgeP = (rootP != NULL) ? corTreeLookup(rootP, "ckan") : NULL;
@@ -198,7 +197,9 @@ static void ckanClose(void)
 
 // -----------------------------------------------------------------------------
 //
-// channelInfoRead - a Channel's channelInfo -> how to read its resource; false (and *whyP) for anything wrong
+// channelInfoRead - a Channel's channelInfo -> how to read its resource
+//
+// BRIDGE_OK, BRIDGE_BAD_INPUT for anything wrong in it, BRIDGE_ERR when there is no memory - why says
 //
 // channelInfo is JSON text, an array of {"key": "...", "value": "..."}, both strings, or NULL. The broker
 // checks that shape and never a key: a key the plugin does not know is the plugin's to refuse.
@@ -210,14 +211,14 @@ static void ckanClose(void)
 // The text is parsed in a copy; configP->timeColumn points into textBuf, the caller's, and lives as
 // long as it.
 //
-static bool channelInfoRead(const char* info, CkanEndpoint* configP, char* textBuf, int textBufSize, char* why, int whySize)
+static int channelInfoRead(const char* info, CkanEndpoint* configP, char* textBuf, int textBufSize, char* why, int whySize)
 {
   configP->mode       = CkanModeOnce;
   configP->pageSize   = 100;
   configP->timeColumn = NULL;
 
   if (info == NULL)
-    return true;
+    return BRIDGE_OK;
 
   CorAlloc ka;
   CorJson  cj;
@@ -228,7 +229,7 @@ static bool channelInfoRead(const char* info, CkanEndpoint* configP, char* textB
   if (copy == NULL)
   {
     snprintf(why, whySize, "out of memory");
-    return false;
+    return BRIDGE_ERR;
   }
 
   corAllocBufferInit(&ka, buf, sizeof(buf), 4096, NULL, "ckan channelInfo");
@@ -303,7 +304,7 @@ static bool channelInfoRead(const char* info, CkanEndpoint* configP, char* textB
   corAllocBufferReset(&ka, false);
   free(copy);
 
-  return ok;
+  return (ok == true) ? BRIDGE_OK : BRIDGE_BAD_INPUT;
 }
 
 
@@ -334,20 +335,16 @@ static int ckanChannelAddInfo(const char* endpoint, BridgeChannelKind kind, Brid
     return BRIDGE_UNSUPPORTED;
   }
 
-  if (channelInfoRead(info, &config, timeColumn, sizeof(timeColumn), why, sizeof(why)) == false)
-  {
-    COR_E("ckan: '%s': %s", endpoint, why);
-    channelStatus(endpoint, false, why);
-    return BRIDGE_BAD_INPUT;
-  }
+  const char* reason = why;
+  int         r      = channelInfoRead(info, &config, timeColumn, sizeof(timeColumn), why, sizeof(why));
 
-  const char* reason = NULL;
-  int         r      = ckanTransportEndpointAdd(endpoint, &config, &reason);
+  if (r == BRIDGE_OK)
+    r = ckanTransportEndpointAdd(endpoint, &config, &reason);
 
   if (r != BRIDGE_OK)
   {
-    COR_E("ckan: '%s': %s", endpoint, (reason != NULL) ? reason : "cannot be read");
-    channelStatus(endpoint, false, (reason != NULL) ? reason : "cannot be read");
+    COR_E("ckan: '%s': %s", endpoint, reason);
+    channelStatus(endpoint, false, reason);
   }
 
   return r;

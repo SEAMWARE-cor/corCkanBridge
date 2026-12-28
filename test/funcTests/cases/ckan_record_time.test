@@ -50,7 +50,7 @@ echo
 
 echo "02. The warning for the value that is not a date-time: once"
 echo "==========================================================="
-grep -c "'edge-cases': a record's 'Seen' is not an ISO 8601 date-time - it has no time" "$CKAN_TEST_DIR/broker.log"
+grep -c "'edge-cases': a record's 'Seen' is not an ISO 8601 date-time from 1970 to 2262 - it has no time" "$CKAN_TEST_DIR/broker.log"
 echo
 echo
 

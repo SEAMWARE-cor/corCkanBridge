@@ -56,7 +56,7 @@
 //
 static char*            portalUrl  = NULL;            // no trailing '/'
 static char*            apiKey     = NULL;            // the Authorization header - NEVER logged
-static int              timeoutMs  = 30000;
+static int              timeoutMs  = 0;
 
 static CkanReceiveFunc  receiveF   = NULL;
 static CkanStatusFunc   statusF    = NULL;
@@ -96,8 +96,8 @@ static pthread_t        thread;
 //
 // The retries of one page: a portal that cannot be reached, a timeout, a 5xx. A 4xx is the answer.
 //
-static const int        retryDelayMsV[] = { 1000, 3000 };
-#define RETRIES         ((int) (sizeof(retryDelayMsV) / sizeof(retryDelayMsV[0])))
+static const int        retryDelayV[] = { 1, 3 };     // seconds
+#define RETRIES         ((int) (sizeof(retryDelayV) / sizeof(retryDelayV[0])))
 
 
 
@@ -145,20 +145,14 @@ static bool shouldStop(Job* jobP)
 
 // -----------------------------------------------------------------------------
 //
-// waitMs - wait ms, or until close() says stop; false when it did
+// waitSeconds - or until close() says stop; false when it did
 //
-static bool waitMs(int ms)
+static bool waitSeconds(int seconds)
 {
   struct timespec until;
 
   clock_gettime(CLOCK_MONOTONIC, &until);
-  until.tv_sec  += ms / 1000;
-  until.tv_nsec += (ms % 1000) * 1000000L;
-  if (until.tv_nsec >= 1000000000L)
-  {
-    until.tv_sec  += 1;
-    until.tv_nsec -= 1000000000L;
-  }
+  until.tv_sec += seconds;
 
   pthread_mutex_lock(&mutex);
   while ((stopping == false) && (pthread_cond_timedwait(&cond, &mutex, &until) != ETIMEDOUT))
@@ -221,6 +215,8 @@ static char* httpGet(const char* url, int* statusP, char* why, int whySize, bool
         memcpy(body, respP->body, len);
       body[len] = 0;
     }
+    else
+      snprintf(why, whySize, "out of memory");
 
     *statusP = respP->statusCode;
   }
@@ -279,7 +275,8 @@ static void ckanError(CorNode* answerP, int status, char* why, int whySize)
 //
 // recordTime - a record's time: its time column; 0 - no time, and the broker writes no observedAt - when the
 //              DataChannel names none, or the record's is not a date-time. The read time is not the time of
-//              the data, and is not made to look like it
+//              the data, and is not made to look like it. A time up to 1970 cannot be told: the broker takes
+//              none that is not positive
 //
 static int64_t recordTime(Job* jobP, CorNode* recordP, bool* warnedP)
 {
@@ -294,7 +291,7 @@ static int64_t recordTime(Job* jobP, CorNode* recordP, bool* warnedP)
 
   if (*warnedP == false)
   {
-    COR_W("ckan: '%s': a record's '%s' is not an ISO 8601 date-time - it has no time (said once per read)",
+    COR_W("ckan: '%s': a record's '%s' is not an ISO 8601 date-time from 1970 to 2262 - it has no time (said once per read)",
           jobP->endpoint, jobP->config.timeColumn);
     *warnedP = true;
   }
@@ -312,6 +309,7 @@ typedef struct PageResult
 {
   int        records;                                 // on this page
   int        taken;                                   // of them, taken by the broker
+  long long  limit;                                   // the most records the portal puts on a page - it may lower the pageSize asked for
   long long  total;                                   // the resource's, -1 when the answer did not say
 } PageResult;
 
@@ -347,9 +345,9 @@ static bool pageRead(Job* jobP, int offset, PageResult* resultP, bool* warnedP, 
     if ((body != NULL) || (transient == false) || (attempt == RETRIES))
       break;
 
-    COR_W("ckan: '%s', offset %d: %s - again in %d ms", jobP->endpoint, offset, why, retryDelayMsV[attempt]);
+    COR_W("ckan: '%s', offset %d: %s - again in %d s", jobP->endpoint, offset, why, retryDelayV[attempt]);
 
-    if (waitMs(retryDelayMsV[attempt]) == false)
+    if ((waitSeconds(retryDelayV[attempt]) == false) || (shouldStop(jobP) == true))
       return false;
   }
 
@@ -368,6 +366,7 @@ static bool pageRead(Job* jobP, int offset, PageResult* resultP, bool* warnedP, 
   CorNode* answerResultP = (answerP != NULL) ? corTreeLookup(answerP, "result") : NULL;
   CorNode* recordsP = (answerResultP != NULL) ? corTreeLookup(answerResultP, "records") : NULL;
   CorNode* totalP   = (answerResultP != NULL) ? corTreeLookup(answerResultP, "total")   : NULL;
+  CorNode* limitP   = (answerResultP != NULL) ? corTreeLookup(answerResultP, "limit")   : NULL;
   bool     ok       = false;
 
   if (answerP == NULL)
@@ -384,8 +383,9 @@ static bool pageRead(Job* jobP, int offset, PageResult* resultP, bool* warnedP, 
     resultP->records = 0;
     resultP->taken   = 0;
     resultP->total   = ((totalP != NULL) && (totalP->type == CorInt)) ? totalP->value.i : -1;
+    resultP->limit   = ((limitP != NULL) && (limitP->type == CorInt) && (limitP->value.i < jobP->config.pageSize)) ? limitP->value.i : jobP->config.pageSize;
 
-    for (CorNode* recordP = recordsP->value.head; recordP != NULL; recordP = recordP->next)
+    for (CorNode* recordP = recordsP->value.head; (recordP != NULL) && (ok == true); recordP = recordP->next)
     {
       resultP->records += 1;
 
@@ -415,6 +415,11 @@ static bool pageRead(Job* jobP, int offset, PageResult* resultP, bool* warnedP, 
           resultP->taken += 1;
 
         free(text);
+      }
+      else                                            // the read ends here, and says so - not one record fewer, in silence
+      {
+        snprintf(why, whySize, "out of memory");
+        ok = false;
       }
 
       recordP->name = name;
@@ -463,7 +468,11 @@ static void resourceRead(Job* jobP)
     offset += page.records;
     taken  += page.taken;
 
-    if ((page.records < jobP->config.pageSize) || ((page.total >= 0) && (offset >= page.total)))
+    //
+    // A short page is the last one only when nothing says how many there are: a portal with a
+    // ckan.datastore.search.rows_max below the pageSize answers every page short
+    //
+    if ((page.records == 0) || ((page.total >= 0) ? (offset >= page.total) : (page.records < page.limit)))
       break;
   }
 
@@ -503,7 +512,7 @@ static void* readerThread(void* arg)
     current = jobP;
     pthread_mutex_unlock(&mutex);
 
-    if (jobP->cancelled == false)
+    if (shouldStop(jobP) == false)
       resourceRead(jobP);
 
     pthread_mutex_lock(&mutex);
@@ -513,6 +522,20 @@ static void* readerThread(void* arg)
 
   pthread_mutex_unlock(&mutex);
   return NULL;
+}
+
+
+
+// -----------------------------------------------------------------------------
+//
+// portalForget -
+//
+static void portalForget(void)
+{
+  free(portalUrl);
+  free(apiKey);
+  portalUrl = NULL;
+  apiKey    = NULL;
 }
 
 
@@ -535,11 +558,19 @@ int ckanTransportOpen(CorNode* serverP, CkanReceiveFunc _receiveF, CkanStatusFun
     return BRIDGE_ERR;
   }
 
+  if (strlen(url) > 1024)
+  {
+    COR_E("ckan: server.url is longer than 1024 characters");
+    return BRIDGE_ERR;
+  }
+
   if ((keyP != NULL) && (keyEnvP != NULL))
   {
     COR_E("ckan: server.apiKey and server.apiKeyEnv - one or the other");
     return BRIDGE_ERR;
   }
+
+  const char* key = NULL;
 
   if (keyP != NULL)
   {
@@ -548,27 +579,25 @@ int ckanTransportOpen(CorNode* serverP, CkanReceiveFunc _receiveF, CkanStatusFun
       COR_E("ckan: server.apiKey must be a non-empty string");
       return BRIDGE_ERR;
     }
-    apiKey = strdup(keyP->value.s);
+    key = keyP->value.s;
   }
   else if (keyEnvP != NULL)
   {
-    const char* key = ((keyEnvP->type == CorString) && (keyEnvP->value.s[0] != 0)) ? getenv(keyEnvP->value.s) : NULL;
+    key = ((keyEnvP->type == CorString) && (keyEnvP->value.s[0] != 0)) ? getenv(keyEnvP->value.s) : NULL;
 
     if ((key == NULL) || (*key == 0))
     {
       COR_E("ckan: server.apiKeyEnv names no environment variable that holds a key");
       return BRIDGE_ERR;
     }
-    apiKey = strdup(key);
   }
 
+  timeoutMs = 30000;
   if (timeoutP != NULL)
   {
     if ((timeoutP->type != CorInt) || (timeoutP->value.i < 100) || (timeoutP->value.i > 600000))
     {
       COR_E("ckan: server.timeoutMs must be an integer from 100 to 600000");
-      free(apiKey);
-      apiKey = NULL;
       return BRIDGE_ERR;
     }
     timeoutMs = (int) timeoutP->value.i;
@@ -582,6 +611,14 @@ int ckanTransportOpen(CorNode* serverP, CkanReceiveFunc _receiveF, CkanStatusFun
   }
 
   portalUrl = strdup(url);
+  apiKey    = (key != NULL) ? strdup(key) : NULL;
+
+  if ((portalUrl == NULL) || ((key != NULL) && (apiKey == NULL)))
+  {
+    COR_E("ckan: out of memory");
+    portalForget();
+    return BRIDGE_ERR;
+  }
 
   int len = strlen(portalUrl);
   while ((len > 0) && (portalUrl[len - 1] == '/'))
@@ -601,6 +638,7 @@ int ckanTransportOpen(CorNode* serverP, CkanReceiveFunc _receiveF, CkanStatusFun
   if (pthread_create(&thread, NULL, readerThread, NULL) != 0)
   {
     COR_E("ckan: cannot start the reader thread");
+    portalForget();
     return BRIDGE_ERR;
   }
 
@@ -637,10 +675,7 @@ void ckanTransportClose(void)
   }
   queueTail = NULL;
 
-  free(portalUrl);
-  free(apiKey);
-  portalUrl = NULL;
-  apiKey    = NULL;
+  portalForget();
 }
 
 
@@ -685,11 +720,21 @@ int ckanTransportEndpointAdd(const char* endpoint, const CkanEndpoint* configP, 
   Job* jobP = (Job*) calloc(1, sizeof(Job));
 
   if (jobP == NULL)
+  {
+    *whyP = "out of memory";
     return BRIDGE_ERR;
+  }
 
   jobP->endpoint          = strdup(endpoint);
   jobP->config            = *configP;
   jobP->config.timeColumn = (configP->timeColumn != NULL) ? strdup(configP->timeColumn) : NULL;
+
+  if ((jobP->endpoint == NULL) || ((configP->timeColumn != NULL) && (jobP->config.timeColumn == NULL)))
+  {
+    jobFree(jobP);
+    *whyP = "out of memory";
+    return BRIDGE_ERR;
+  }
 
   pthread_mutex_lock(&mutex);
 
@@ -769,7 +814,6 @@ int64_t ckanTimeParse(const char* text)
   const char* s = text;
   struct tm   tm;
   int64_t     fracNs = 0;
-  int         offsetS = 0;
 
   memset(&tm, 0, sizeof(tm));
 
@@ -780,6 +824,11 @@ int64_t ckanTimeParse(const char* text)
   tm.tm_year = year - 1900;
   tm.tm_mon  = month - 1;
   tm.tm_mday = day;
+
+  int64_t seconds = timegm(&tm);                      // midnight UTC; a day the month does not have moves tm into the next one
+
+  if (tm.tm_mday != day)
+    return -1;
 
   if ((*s == 'T') || (*s == ' '))
   {
@@ -813,9 +862,7 @@ int64_t ckanTimeParse(const char* text)
       }
     }
 
-    tm.tm_hour = hour;
-    tm.tm_min  = min;
-    tm.tm_sec  = sec;
+    seconds += hour * 3600 + min * 60 + sec;
 
     if (*s == 'Z')
       s++;
@@ -825,25 +872,29 @@ int64_t ckanTimeParse(const char* text)
 
       s++;
       int oh = digits(&s, 2);
-      if (oh < 0)
-        return -1;
-      if (*s == ':')
-        s++;
-      int om = digits(&s, 2);
-      if (om < 0)
+      int om = 0;                                     // "+02": whole hours
+
+      if ((oh < 0) || (oh > 23))
         return -1;
 
-      offsetS = sign * (oh * 3600 + om * 60);
+      if (*s != 0)
+      {
+        if (*s == ':')
+          s++;
+        om = digits(&s, 2);
+        if ((om < 0) || (om > 59))
+          return -1;
+      }
+
+      seconds -= sign * (oh * 3600 + om * 60);
     }
   }
 
   if (*s != 0)
     return -1;
 
-  time_t t = timegm(&tm);
+  if ((seconds > 9223372035LL) || (seconds < -9223372035LL))
+    return -1;                                        // 1677-2262 is what 64 bits of nanoseconds hold
 
-  if (t == (time_t) -1)
-    return -1;
-
-  return ((int64_t) t - offsetS) * 1000000000LL + fracNs;
+  return seconds * 1000000000LL + fracNs;
 }
