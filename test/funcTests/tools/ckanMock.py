@@ -16,6 +16,8 @@
 #                                            CKAN does - total 50, the envelope of the first recorded page
 #     edge-cases                             edge-cases.json (written for the tests, not recorded)
 #     retry-503                              503 to the first request, then the stations
+#     rows-max-20                            the stations, of a portal with ckan.datastore.search.rows_max 20: a
+#                                            limit above it is lowered, and the answer's "limit" is 20
 #     anything else                          the recorded 404 (not-found.json, its id replaced)
 #
 #   GET /mock/requests   one line per datastore_search request so far: its query, sorted, and
@@ -114,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(503, {"success": False, "error": {"__type": "Service Unavailable", "message": "try again"}})
                 return
             self.send(200, answer(stations, resourceId, limit, offset, envelope))
+        elif resourceId == "rows-max-20":
+            self.send(200, answer(stations, resourceId, min(limit, 20), offset, envelope))
         elif resourceId == STATIONS:
             self.send(200, answer(stations, resourceId, limit, offset, envelope))
         elif resourceId == "edge-cases":

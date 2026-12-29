@@ -89,7 +89,7 @@ typedef void (*CkanStatusFunc)(const char* endpoint, bool carrying, const char* 
 // ckanTransportOpen - read the portal's settings and start the reader thread
 //
 // @param serverP  the "server" object of this bridge's member of the --bridgeConfig file:
-//                   url        the portal, "https://data.boston.gov" - mandatory
+//                   url        the portal, "https://data.boston.gov", up to 1024 characters - mandatory
 //                   apiKey     a CKAN API token, sent as the Authorization header - optional, never logged
 //                   apiKeyEnv  the name of an environment variable holding it, instead
 //                   timeoutMs  one HTTP request, default 30000
@@ -138,7 +138,8 @@ extern int ckanTransportEndpointDel(const char* endpoint);
 // ckanTimeParse - an ISO 8601 date-time as nanoseconds since the epoch; -1 when it is not one
 //
 // "2026-10-09T12:00:00Z", "2026-10-09T12:00:00.250+02:00", "2026-10-09 12:00:00" (no zone: UTC),
-// "2026-10-09" (midnight UTC).
+// "2026-10-09" (midnight UTC). A date-time outside 1677-2262, which 64 bits of nanoseconds do not hold,
+// is not one either.
 //
 extern int64_t ckanTimeParse(const char* text);
 

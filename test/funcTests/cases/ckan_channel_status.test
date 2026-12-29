@@ -9,6 +9,7 @@
 #
 #   no-such-resource   the portal answers 404 - its own message is the reason
 #   retry-503          the portal answers 503, then the records: read after one retry
+#   rows-max-20        the portal puts 20 records on a page whatever is asked for: read whole, in three pages
 #   polled             mode poll - not built yet
 #   keyed              an API key in channelInfo - refused: channelInfo is shown on GET /dataChannels
 #   bad!id             not a resource id
@@ -28,6 +29,7 @@ cat > $CKAN_TEST_DIR/bridges.json <<J
             "ngsild": { "defaultEntity": false, "dataChannels": {
               "no-such-resource": { $mapping },
               "retry-503":        { $mapping },
+              "rows-max-20":      { $mapping },
               "polled":           { "channelInfo": [ { "key": "mode", "value": "poll" } ], $mapping },
               "keyed":            { "channelInfo": [ { "key": "apiKey", "value": "not-a-real-key-7f3a" } ], $mapping },
               "bad!id":           { $mapping } } } } }
@@ -36,9 +38,10 @@ mockStart
 brokerStart
 
 --RUN--
-echo "01. retry-503 read after a retry; the rest dormant, each with its reason"
-echo "========================================================================"
+echo "01. retry-503 read after a retry, rows-max-20 in three pages; the rest dormant, each with its reason"
+echo "===================================================================================================="
 dataChannelAwait retry-503 'c["recordsIn"] == 50'
+dataChannelAwait rows-max-20 'c["recordsIn"] == 50'
 dataChannelAwait no-such-resource 'c["status"] == "dormant"'
 dataChannels
 echo
@@ -66,13 +69,14 @@ mockStop
 rm -f "$CKAN_TEST_DIR/bridges.json"                   # the logs stay, for a failure
 
 --EXPECT--
-01. retry-503 read after a retry; the rest dormant, each with its reason
-========================================================================
+01. retry-503 read after a retry, rows-max-20 in three pages; the rest dormant, each with its reason
+====================================================================================================
 bad!id dormant recordsIn=0 recordsRefused=0 - not a CKAN resource id - a UUID or a DataStore alias: letters, digits, '.', '_', '-'
 keyed dormant recordsIn=0 recordsRefused=0 - 'apiKey' in channelInfo - an API key goes in server.apiKey (or server.apiKeyEnv): channelInfo is shown on GET /ngsi-ld/ex/v1/dataChannels
 no-such-resource dormant recordsIn=0 recordsRefused=0 - the portal answered 404 - Not Found Error: Not found: Resource "no-such-resource" was not found.
 polled dormant recordsIn=0 recordsRefused=0 - mode 'poll' is not built yet - 'once' is
 retry-503 available recordsIn=50 recordsRefused=0
+rows-max-20 available recordsIn=50 recordsRefused=0
 
 
 02. What the portal was asked - nothing for the Channels refused
@@ -80,6 +84,9 @@ retry-503 available recordsIn=50 recordsRefused=0
 limit=100&offset=0&resource_id=no-such-resource&sort=_id auth=none
 limit=100&offset=0&resource_id=retry-503&sort=_id auth=none
 limit=100&offset=0&resource_id=retry-503&sort=_id auth=none
+limit=100&offset=0&resource_id=rows-max-20&sort=_id auth=none
+limit=100&offset=20&resource_id=rows-max-20&sort=_id auth=none
+limit=100&offset=40&resource_id=rows-max-20&sort=_id auth=none
 
 
 03. The broker is up, and has the stations of retry-503
